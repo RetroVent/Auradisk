@@ -45,7 +45,7 @@ public struct DeletionOutcome: Sendable {
 public final class CollectorStore: ObservableObject {
     private static let logger = Logger(subsystem: "com.auradisk.app", category: "CollectorStore")
 
-    private static let protectedExactPaths: Set<String> = [
+    private nonisolated static let protectedExactPaths: Set<String> = [
         "/",
         "/System",
         "/usr",
@@ -54,6 +54,10 @@ public final class CollectorStore: ObservableObject {
         "/etc",
         "/var",
         "/tmp",
+        "/private",
+        "/private/etc",
+        "/private/var",
+        "/private/tmp",
         "/dev",
         "/Volumes",
         "/Library",
@@ -63,7 +67,7 @@ public final class CollectorStore: ObservableObject {
         "/Users"
     ]
 
-    private static let protectedPrefixes: [String] = [
+    private nonisolated static let protectedPrefixes: [String] = [
         "/System/",
         "/usr/bin/",
         "/usr/lib/",
@@ -71,6 +75,8 @@ public final class CollectorStore: ObservableObject {
         "/usr/libexec/",
         "/bin/",
         "/sbin/",
+        "/etc/",
+        "/private/etc/",
         "/Library/Apple/",
         "/private/var/db/"
     ]
@@ -90,12 +96,28 @@ public final class CollectorStore: ObservableObject {
     }
 
     public func canCollect(_ node: FileNode, onReadOnlyVolume: Bool = false) -> CollectionValidation {
+        Self.validateTarget(
+            url: node.url,
+            name: node.name,
+            isVirtual: node.isVirtual,
+            virtualKind: node.virtualKind,
+            onReadOnlyVolume: onReadOnlyVolume
+        )
+    }
+
+    private nonisolated static func validateTarget(
+        url: URL,
+        name: String,
+        isVirtual: Bool,
+        virtualKind: VirtualNodeKind?,
+        onReadOnlyVolume: Bool
+    ) -> CollectionValidation {
         if onReadOnlyVolume {
             return .blocked("This volume is mounted read-only.")
         }
 
-        if node.isVirtual {
-            switch node.virtualKind {
+        if isVirtual {
+            switch virtualKind {
             case .freeSpace:
                 return .blocked("This space is already free.")
             case .purgeableSpace:
@@ -111,15 +133,24 @@ public final class CollectorStore: ObservableObject {
             }
         }
 
-        let path = node.url.standardizedFileURL.path
-        if Self.protectedExactPaths.contains(path)
-            || Self.protectedPrefixes.contains(where: { path.hasPrefix($0) }) {
-            return .blocked("“\(node.name)” is required by macOS and protected from deletion.")
-        }
+        // Check both the standardized path and symlink-resolved target path to prevent alias bypasses.
+        let standardizedPath = url.standardizedFileURL.path
+        let resolvedPath = url.resolvingSymlinksInPath().path
+        let homeURL = FileManager.default.homeDirectoryForCurrentUser
+        let homePaths: Set<String> = [
+            homeURL.standardizedFileURL.path,
+            homeURL.resolvingSymlinksInPath().path
+        ]
 
-        let homePath = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
-        if path == homePath {
-            return .blocked("Your home folder cannot be deleted as a whole.")
+        for candidate in [standardizedPath, resolvedPath] {
+            if protectedExactPaths.contains(candidate)
+                || protectedPrefixes.contains(where: { candidate.hasPrefix($0) }) {
+                return .blocked("“\(name)” is required by macOS and protected from deletion.")
+            }
+
+            if homePaths.contains(candidate) {
+                return .blocked("Your home folder cannot be deleted as a whole.")
+            }
         }
 
         return .allowed
@@ -178,6 +209,18 @@ public final class CollectorStore: ObservableObject {
             var failures: [(name: String, path: String, reason: String)] = []
 
             for item in targets {
+                // Re-validate immediately prior to deletion to prevent TOCTOU symlink/target swaps.
+                if case .blocked(let reason) = CollectorStore.validateTarget(
+                    url: item.url,
+                    name: item.name,
+                    isVirtual: item.isVirtual,
+                    virtualKind: item.virtualKind,
+                    onReadOnlyVolume: false
+                ) {
+                    failures.append((name: item.name, path: item.url.path, reason: reason))
+                    continue
+                }
+
                 do {
                     switch mode {
                     case .moveToTrash:

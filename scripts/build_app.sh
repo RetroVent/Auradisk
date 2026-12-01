@@ -2,20 +2,77 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SDK_PATH="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
+APP_VERSION="${APP_VERSION:-1.0.0}"
+ARCHS="${ARCHS:-arm64 x86_64}"
 BUILD_DIR="$PROJECT_DIR/build"
 APP_BUNDLE="$BUILD_DIR/AuraDisk.app"
 INSTALL_BUNDLE="$HOME/Applications/AuraDisk.app"
+RELEASE_DIR="$BUILD_DIR/release"
 ICONSET_DIR="$BUILD_DIR/AppIcon.iconset"
 ICON_GENERATOR="$BUILD_DIR/generate_icon.swift"
 
+PACKAGE_RELEASE=false
+INSTALL_LOCAL=true
+
+for arg in "$@"; do
+    case "$arg" in
+        --package) PACKAGE_RELEASE=true ;;
+        --no-install) INSTALL_LOCAL=false ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            echo "Usage: $0 [--package] [--no-install]" >&2
+            exit 1
+            ;;
+    esac
+done
+
+resolve_sdk_path() {
+    if [[ -n "${SDK_PATH:-}" ]]; then
+        echo "$SDK_PATH"
+        return
+    fi
+
+    local default_sdk resolved_default dev_dir clt_sdks candidate
+    default_sdk="$(xcrun --show-sdk-path 2>/dev/null || true)"
+    resolved_default="$default_sdk"
+    if [[ -n "$default_sdk" && -d "$default_sdk" ]]; then
+        resolved_default="$(cd -P "$default_sdk" 2>/dev/null && pwd || echo "$default_sdk")"
+    fi
+    dev_dir="$(xcode-select -p 2>/dev/null || true)"
+
+    # CommandLineTools macOS 27+ SDK requires Xcode's SwiftUIMacros plugin; prefer 26.x/15.x/14.x SDK when CLT-only.
+    if [[ "$dev_dir" == "/Library/Developer/CommandLineTools" && "$resolved_default" == *MacOSX27* ]]; then
+        clt_sdks="/Library/Developer/CommandLineTools/SDKs"
+        for candidate in "$clt_sdks"/MacOSX26*.sdk "$clt_sdks"/MacOSX15*.sdk "$clt_sdks"/MacOSX14*.sdk; do
+            if [[ -d "$candidate" ]]; then
+                echo "$candidate"
+                return
+            fi
+        done
+    fi
+
+    echo "$default_sdk"
+}
+
+RESOLVED_SDK="$(resolve_sdk_path)"
+SDK_FLAGS=()
+if [[ -n "$RESOLVED_SDK" ]]; then
+    SDK_FLAGS=(--sdk "$RESOLVED_SDK")
+fi
+
+ARCH_FLAGS=()
+for arch in $ARCHS; do
+    ARCH_FLAGS+=(--arch "$arch")
+done
+
 mkdir -p "$BUILD_DIR"
 
-echo "==> Building AuraDisk in release mode..."
+echo "==> Building AuraDisk v${APP_VERSION} (${ARCHS})..."
+[[ -n "$RESOLVED_SDK" ]] && echo "    Using SDK: $RESOLVED_SDK"
 cd "$PROJECT_DIR"
-swift build -c release --sdk "$SDK_PATH"
+swift build -c release "${SDK_FLAGS[@]}" "${ARCH_FLAGS[@]}"
 
-BIN_PATH="$(swift build -c release --sdk "$SDK_PATH" --show-bin-path)/AuraDisk"
+BIN_PATH="$(swift build -c release "${SDK_FLAGS[@]}" "${ARCH_FLAGS[@]}" --show-bin-path)/AuraDisk"
 if [[ ! -x "$BIN_PATH" ]]; then
     echo "Error: Release binary not found at $BIN_PATH" >&2
     exit 1
@@ -147,7 +204,7 @@ chmod +x "$APP_BUNDLE/Contents/MacOS/AuraDisk"
 iconutil -c icns "$ICONSET_DIR" -o "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 rm -rf "$ICONSET_DIR"
 
-cat > "$APP_BUNDLE/Contents/Info.plist" << 'PLIST'
+cat > "$APP_BUNDLE/Contents/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -169,7 +226,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSApplicationCategoryType</key>
@@ -187,9 +244,57 @@ PLIST
 echo "==> Signing AuraDisk.app (ad-hoc)..."
 codesign --force --deep --sign - "$APP_BUNDLE"
 
-echo "==> Installing to $INSTALL_BUNDLE..."
-mkdir -p "$HOME/Applications"
-rm -rf "$INSTALL_BUNDLE"
-cp -R "$APP_BUNDLE" "$INSTALL_BUNDLE"
+if [[ "$INSTALL_LOCAL" == true ]]; then
+    echo "==> Installing to $INSTALL_BUNDLE..."
+    mkdir -p "$HOME/Applications"
+    rm -rf "$INSTALL_BUNDLE"
+    cp -R "$APP_BUNDLE" "$INSTALL_BUNDLE"
+fi
 
-echo "==> Done! Built $APP_BUNDLE and installed $INSTALL_BUNDLE"
+if [[ "$PACKAGE_RELEASE" == true ]]; then
+    echo "==> Packaging DMG, ZIP, and SHA-256 checksums..."
+    mkdir -p "$RELEASE_DIR"
+    ZIP_NAME="AuraDisk-${APP_VERSION}-macOS-universal.zip"
+    DMG_NAME="AuraDisk-${APP_VERSION}-macOS-universal.dmg"
+    DMG_STAGING="$BUILD_DIR/dmg-staging"
+
+    rm -rf "$DMG_STAGING" "$RELEASE_DIR/$ZIP_NAME" "$RELEASE_DIR/$DMG_NAME"
+    mkdir -p "$DMG_STAGING"
+
+    ditto -c -k --keepParent "$APP_BUNDLE" "$RELEASE_DIR/$ZIP_NAME"
+
+    cp -R "$APP_BUNDLE" "$DMG_STAGING/AuraDisk.app"
+    ln -s /Applications "$DMG_STAGING/Applications"
+    cat > "$DMG_STAGING/READ ME FIRST.txt" << 'README_DMG'
+Welcome to AuraDisk!
+
+INSTALL
+1. Drag AuraDisk.app into the Applications shortcut next to it.
+
+FIRST LAUNCH (macOS Gatekeeper)
+Because AuraDisk is a free, open-source indie app without a paid Apple
+Developer ID certificate, macOS may ask for confirmation the first time you open it:
+1. Open AuraDisk from Applications (click Done/Cancel if macOS blocks it).
+2. Open System Settings -> Privacy & Security.
+3. Scroll down to the Security section and click "Open Anyway" next to AuraDisk.
+
+(Or in Terminal: xattr -dr com.apple.quarantine /Applications/AuraDisk.app)
+
+RECOMMENDED: FULL DISK ACCESS
+Inside AuraDisk, click "APFS & Access" -> "Open Full Disk Access Settings"
+and toggle AuraDisk on so it can inspect Mail, Messages, Safari, and APFS space.
+README_DMG
+
+    hdiutil create \
+        -volname "AuraDisk ${APP_VERSION}" \
+        -srcfolder "$DMG_STAGING" \
+        -ov -format UDZO \
+        "$RELEASE_DIR/$DMG_NAME"
+
+    rm -rf "$DMG_STAGING"
+    (cd "$RELEASE_DIR" && shasum -a 256 "$DMG_NAME" "$ZIP_NAME" > SHA256SUMS.txt)
+    echo "==> Release artifacts created in $RELEASE_DIR:"
+    ls -lh "$RELEASE_DIR"
+fi
+
+echo "==> Done! Built $APP_BUNDLE"

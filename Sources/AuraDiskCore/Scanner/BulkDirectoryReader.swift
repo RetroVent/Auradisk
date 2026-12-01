@@ -118,9 +118,11 @@ public enum BulkDirectoryReader {
             }
 
             var cursor = rawBuffer
+            var remaining = bufferCapacity
             for _ in 0..<count {
+                guard remaining >= MemoryLayout<UInt32>.size else { break }
                 let entryLength = Int(cursor.loadUnaligned(as: UInt32.self))
-                guard entryLength >= 4 else { break }
+                guard entryLength >= MemoryLayout<UInt32>.size, entryLength <= remaining else { break }
 
                 if let parsed = parseRecord(
                     recordPtr: cursor,
@@ -131,6 +133,7 @@ public enum BulkDirectoryReader {
                     entries.append(parsed)
                 }
                 cursor = cursor.advanced(by: entryLength)
+                remaining -= entryLength
             }
         }
 
@@ -166,7 +169,7 @@ public enum BulkDirectoryReader {
             let nameRef = recordPtr.loadUnaligned(fromByteOffset: offset, as: attrreference_t.self)
             offset += MemoryLayout<attrreference_t>.size
             let strStart = refOffset + Int(nameRef.attr_dataoffset)
-            if strStart >= 0 && strStart < recordLength {
+            if strStart >= offset && strStart < recordLength {
                 let maxBytes = recordLength - strStart
                 let ptr = recordPtr.advanced(by: strStart).assumingMemoryBound(to: CChar.self)
                 let length = strnlen(ptr, maxBytes)
@@ -211,7 +214,11 @@ public enum BulkDirectoryReader {
             offset += MemoryLayout<UInt64>.size
         }
 
-        guard let entryName = name, !entryName.isEmpty, entryName != ".", entryName != ".." else {
+        guard let entryName = name,
+              !entryName.isEmpty,
+              entryName != ".",
+              entryName != "..",
+              !entryName.contains("/") else {
             return nil
         }
 

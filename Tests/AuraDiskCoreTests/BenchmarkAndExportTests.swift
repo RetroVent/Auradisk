@@ -151,5 +151,50 @@ struct BenchmarkAndExportTests {
         #expect(virtuals.contains { $0.virtualKind == .snapshots })
         #expect(virtuals.contains { $0.virtualKind == .hiddenSpace })
         #expect(SpecialSpaceAnalyzer.snapshotDeletionScript(for: snaps).contains("tmutil deletelocalsnapshots 2026-11-30-120000"))
+
+        let untrustedSnaps = [
+            APFSSnapshotInfo(
+                name: "com.apple.TimeMachine.2026-11-30;rm -rf ~;.local",
+                dateLabel: "2026-11-30;rm -rf ~;",
+                mountPath: "/",
+                isTimeMachine: true
+            )
+        ]
+        let untrustedScript = SpecialSpaceAnalyzer.snapshotDeletionScript(for: untrustedSnaps)
+        #expect(!untrustedScript.contains("rm -rf"))
+        #expect(!untrustedScript.contains(";"))
+    }
+
+    @Test("Neutralizes CSV formula injection prefixes in exported file names")
+    func neutralizesCSVFormulaInjection() {
+        let evil = FileNode(
+            name: "=CMD|' /C calc'!A0",
+            url: URL(fileURLWithPath: "/tmp/export/=CMD|' /C calc'!A0"),
+            isDirectory: false,
+            physicalSize: 128,
+            logicalSize: 128,
+            fileCount: 1
+        )
+        let plusFile = FileNode(
+            name: "+1+1",
+            url: URL(fileURLWithPath: "/tmp/export/+1+1"),
+            isDirectory: false,
+            physicalSize: 128,
+            logicalSize: 128,
+            fileCount: 1
+        )
+        let root = FileNode(
+            name: "export",
+            url: URL(fileURLWithPath: "/tmp/export"),
+            isDirectory: true,
+            physicalSize: 256,
+            logicalSize: 256,
+            fileCount: 2,
+            children: [evil, plusFile]
+        )
+
+        let csv = ExportService.exportCSV(root: root)
+        #expect(csv.contains("'=CMD"))
+        #expect(csv.contains("'+1+1"))
     }
 }

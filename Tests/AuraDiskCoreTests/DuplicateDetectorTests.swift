@@ -38,4 +38,23 @@ struct DuplicateDetectorTests {
         let names = Set(group.files.map(\.name))
         #expect(names == Set(["copy1.bin", "copy2.bin"]))
     }
+
+    @Test("Skips symlinks even when minFileSize is 0")
+    func skipsSymlinksInDuplicateCheck() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AuraDisk_DupSym_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let target = tempDir.appendingPathComponent("real.bin")
+        try Data(repeating: 0x11, count: 64).write(to: target)
+        let link = tempDir.appendingPathComponent("link.bin")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: target.path)
+
+        let scanner = DiskScanner()
+        let scan = try await scanner.scan(url: tempDir, volumeInfo: nil, includeSpecialItems: false)
+        let detector = DuplicateDetector()
+        let groups = try await detector.findDuplicates(in: scan.root, minFileSize: 0)
+        #expect(groups.isEmpty)
+    }
 }

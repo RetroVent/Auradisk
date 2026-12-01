@@ -38,9 +38,9 @@ public actor DuplicateDetector {
     ) async throws -> [DuplicateGroup] {
         try Task.checkCancellation()
 
-        // Stage 1: Group regular files by exact logical size
+        // Stage 1: Group regular files by exact logical size (never follow symlinks or virtual items)
         let allFiles = root.flattenedFiles().filter {
-            !$0.isHardLinkDuplicate && $0.logicalSize >= minFileSize
+            !$0.isVirtual && !$0.isSymlink && !$0.isHardLinkDuplicate && $0.logicalSize >= minFileSize
         }
 
         var bySize: [Int64: [FileNode]] = [:]

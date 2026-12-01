@@ -70,6 +70,73 @@ struct CollectorStoreTests {
         #expect(store.items.isEmpty)
     }
 
+    @Test("Blocks /private aliases, symlinks to protected paths, and TOCTOU parent symlink swaps")
+    @MainActor
+    func blocksAliasesSymlinksAndTOCTOU() async throws {
+        let store = CollectorStore()
+
+        let privateEtc = FileNode(
+            name: "hosts",
+            url: URL(fileURLWithPath: "/private/etc/hosts"),
+            isDirectory: false,
+            physicalSize: 100,
+            logicalSize: 100,
+            fileCount: 1
+        )
+        #expect(store.canCollect(privateEtc) != .allowed)
+
+        let homeNode = FileNode(
+            name: "Home",
+            url: FileManager.default.homeDirectoryForCurrentUser,
+            isDirectory: true,
+            physicalSize: 100,
+            logicalSize: 100,
+            fileCount: 1
+        )
+        #expect(store.canCollect(homeNode) != .allowed)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AuraDisk_SecTest_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let symlinkToSystem = tempDir.appendingPathComponent("sneaky_link")
+        try FileManager.default.createSymbolicLink(atPath: symlinkToSystem.path, withDestinationPath: "/System")
+        let linkNode = FileNode(
+            name: "sneaky_link",
+            url: symlinkToSystem,
+            isDirectory: false,
+            isSymlink: true,
+            physicalSize: 0,
+            logicalSize: 0,
+            fileCount: 1
+        )
+        #expect(store.canCollect(linkNode) != .allowed)
+
+        // TOCTOU test: stage a child inside a normal directory, then swap parent dir to a symlink -> /private/etc
+        let subDir = tempDir.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+        let stagedChild = subDir.appendingPathComponent("hosts")
+        try Data("ok".utf8).write(to: stagedChild)
+
+        let childNode = FileNode(
+            name: "hosts",
+            url: stagedChild,
+            isDirectory: false,
+            physicalSize: 2,
+            logicalSize: 2,
+            fileCount: 1
+        )
+        #expect(store.add(childNode) == .added)
+
+        try FileManager.default.removeItem(at: subDir)
+        try FileManager.default.createSymbolicLink(atPath: subDir.path, withDestinationPath: "/private/etc")
+
+        let outcome = await store.deleteAll(mode: .permanentDelete)
+        #expect(outcome.deletedIDs.isEmpty)
+        #expect(outcome.failures.count == 1)
+    }
+
     @Test("Safely deletes temporary test files in permanent delete mode")
     @MainActor
     func deletesTemporaryTestFiles() async throws {

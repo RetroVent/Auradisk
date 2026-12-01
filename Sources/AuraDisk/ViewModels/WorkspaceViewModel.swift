@@ -384,8 +384,9 @@ final class WorkspaceViewModel: ObservableObject {
                 let d1 = $1.modificationDate ?? .distantPast
                 return keepNewest ? (d0 > d1) : (d0 < d1)
             }
+            let readOnly = currentVolume?.isReadOnly ?? false
             for duplicate in sorted.dropFirst() {
-                let addResult = collector.add(duplicate)
+                let addResult = collector.add(duplicate, onReadOnlyVolume: readOnly)
                 if addResult == .added || addResult == .addedReplacingChildren {
                     addedCount += 1
                 }

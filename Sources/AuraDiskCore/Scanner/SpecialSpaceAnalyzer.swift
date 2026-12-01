@@ -170,8 +170,13 @@ public enum SpecialSpaceAnalyzer {
             return "# No Time Machine local snapshots detected.\n# Note: System APFS boot snapshots cannot be manually deleted."
         }
         let commands = tmSnapshots.compactMap { snap -> String? in
-            guard !snap.dateLabel.isEmpty else { return nil }
-            return "sudo tmutil deletelocalsnapshots \(snap.dateLabel)"
+            let label = snap.dateLabel
+            guard !label.isEmpty,
+                  !label.hasPrefix("-"),
+                  label.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == "-") }) else {
+                return nil
+            }
+            return "sudo tmutil deletelocalsnapshots \(label)"
         }
         return commands.isEmpty
             ? "sudo tmutil thinlocalsnapshots / 9999999999 4"
@@ -295,13 +300,16 @@ public enum SpecialSpaceAnalyzer {
             if count <= 0 { break }
 
             var cursor = buffer
+            var remaining = bufferSize
             for _ in 0..<count {
+                guard remaining >= MemoryLayout<UInt32>.size else { break }
                 let len = Int(cursor.loadUnaligned(as: UInt32.self))
-                guard len >= MemoryLayout<UInt32>.size + MemoryLayout<attrreference_t>.size else { break }
+                let minLen = MemoryLayout<UInt32>.size + MemoryLayout<attrreference_t>.size
+                guard len >= minLen, len <= remaining else { break }
                 let refOffset = MemoryLayout<UInt32>.size
                 let nameRef = cursor.loadUnaligned(fromByteOffset: refOffset, as: attrreference_t.self)
                 let strStart = refOffset + Int(nameRef.attr_dataoffset)
-                if strStart >= 0 && strStart < len {
+                if strStart >= minLen && strStart < len {
                     let ptr = cursor.advanced(by: strStart).assumingMemoryBound(to: CChar.self)
                     let strLen = strnlen(ptr, len - strStart)
                     let bytes = UnsafeBufferPointer(
@@ -314,6 +322,7 @@ public enum SpecialSpaceAnalyzer {
                     }
                 }
                 cursor = cursor.advanced(by: len)
+                remaining -= len
             }
         }
         return names
@@ -346,9 +355,13 @@ public enum SpecialSpaceAnalyzer {
 
     private static func extractSnapshotDateLabel(from name: String) -> String {
         // Format: com.apple.TimeMachine.2026-11-30-150000.local
+        // Restrict strictly to ASCII digits and hyphens so untrusted snapshot names cannot inject shell tokens.
         let parts = name.split(separator: ".")
-        for part in parts where part.contains("-") && part.count >= 17 {
-            return String(part)
+        for part in parts where part.count >= 17 && !part.hasPrefix("-") {
+            let isSafeDateToken = part.allSatisfy { $0.isASCII && ($0.isNumber || $0 == "-") }
+            if isSafeDateToken && part.contains("-") {
+                return String(part)
+            }
         }
         return ""
     }

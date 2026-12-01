@@ -5,6 +5,23 @@
 
 A fast, native macOS disk space analyzer built in **Swift**, **SwiftUI**, **AppKit**, and low-level **Darwin / APFS** APIs—inspired by DaisyDisk, with built-in duplicate detection, semantic category coloring, APFS snapshot inspection, and zero third-party dependencies.
 
+**macOS 14.0+ (Apple Silicon & Intel Universal)** · **Free & Open Source** · **100% Offline (Zero Telemetry)**
+
+---
+
+## Download & Install
+
+> **[Download AuraDisk v1.0.0 (.dmg)](https://github.com/RetroVent/Auradisk/releases/download/v1.0.0/AuraDisk-1.0.0-macOS-universal.dmg)** · [All Downloads & Checksums](https://github.com/RetroVent/Auradisk/releases/latest) · [ZIP Archive](https://github.com/RetroVent/Auradisk/releases/download/v1.0.0/AuraDisk-1.0.0-macOS-universal.zip)
+
+1. **Download** [`AuraDisk-1.0.0-macOS-universal.dmg`](https://github.com/RetroVent/Auradisk/releases/download/v1.0.0/AuraDisk-1.0.0-macOS-universal.dmg) and open it.
+2. **Drag `AuraDisk.app` into the `Applications` folder** inside the disk image window.
+3. **First Launch (macOS Gatekeeper):** Because AuraDisk is a free indie open-source app without a paid Apple Developer ID certificate, macOS may show *"AuraDisk cannot be opened because Apple cannot check it for malicious software"* the first time you open it:
+   - Click **Done** (or **Cancel**).
+   - Open **System Settings ▸ Privacy & Security**, scroll down to **Security**, and click **Open Anyway** next to **AuraDisk**.
+   - *(Optional Terminal shortcut: `xattr -dr com.apple.quarantine /Applications/AuraDisk.app`)*
+4. **Recommended — Enable Full Disk Access** so AuraDisk can inspect protected folders (`Mail`, `Messages`, `Safari`, and Time Machine metadata) instead of grouping them under *Hidden & Other Container Space*:
+   - Click **APFS & Access** in AuraDisk's top-right toolbar ▸ **Open Full Disk Access Settings** ▸ toggle **AuraDisk** on, then click **Rescan**.
+
 ---
 
 ## Features
@@ -33,6 +50,16 @@ A fast, native macOS disk space analyzer built in **Swift**, **SwiftUI**, **AppK
 
 ---
 
+## Security & Privacy
+
+- **100% Offline & Local:** Zero network calls, zero telemetry, zero analytics, and zero third-party packages.
+- **Deletion Safety Guardrails:** System directories (`/System`, `/usr`, `/bin`, `/sbin`, `/etc`, `/private/etc`, `/private/var/db`, `/Library/Apple`, `/Applications`, `/Users`, your home folder), read-only volumes, and symlink-resolved aliases targeting protected paths are blocked both at staging and immediately before deletion.
+- **Trash First:** Uses **Move to Trash** by default; **Delete Permanently** requires explicit confirmation plus a cancellable 5-second countdown.
+- **Safe Exports & Reports:** CSV exports neutralize formula prefixes (`=`, `+`, `-`, `@`), and Time Machine snapshot cleanup commands strictly validate timestamp tokens before generating Terminal snippets.
+- **Verify Downloads:** Every GitHub release includes a `SHA256SUMS.txt` file so you can verify your `.dmg` or `.zip` (`shasum -a 256 -c SHA256SUMS.txt`).
+
+---
+
 ## Architecture
 
 ```text
@@ -52,29 +79,37 @@ AuraDisk/
 │       │                              # CollectorDockView, DuplicatesSheetView, FullDiskAccessSheetView
 │       └── Utilities/                 # ByteFormatters, QuickLookHelper
 └── Tests/
-    └── AuraDiskCoreTests/             # Swift Testing suite (17 tests across 6 suites)
+    └── AuraDiskCoreTests/             # Swift Testing suite (20 tests across 6 suites)
 ```
 
 ---
 
 ## Building & Running Locally
 
-**Requirements:** macOS 14.0+ (Apple Silicon `arm64` / Swift 5.10+ toolchain).
+**Requirements:** macOS 14.0+ and Xcode or Apple Command Line Tools (Swift 5.10+ toolchain).
+
+### Build, Install & Package `.app` / `.dmg`
+```bash
+# Build Universal (arm64 + x86_64) AuraDisk.app and install to ~/Applications/AuraDisk.app
+./scripts/build_app.sh
+open ~/Applications/AuraDisk.app
+
+# Also generate .dmg, .zip, and SHA256SUMS.txt in build/release/
+./scripts/build_app.sh --package
+```
 
 ### Run Unit & Benchmark Tests
+With full Xcode installed:
+```bash
+swift test
+```
+
+With Command Line Tools only (without full Xcode):
 ```bash
 swift test \
   --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
   -Xswiftc -load-plugin-library \
   -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib
-```
-
-*(If you have full Xcode active rather than CommandLineTools, `swift test` and `swift build` work directly without the `--sdk` / `-load-plugin-library` flags.)*
-
-### Build & Install `AuraDisk.app`
-```bash
-./scripts/build_app.sh
-open ~/Applications/AuraDisk.app
 ```
 
 ---

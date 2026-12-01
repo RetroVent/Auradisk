@@ -38,10 +38,18 @@ public enum ExportService {
     }
 
     private static func escapeCSV(_ value: String) -> String {
-        if value.contains(",") || value.contains("\"") || value.contains("\n") {
-            return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        // Neutralize spreadsheet formula prefixes (CWE-1236) on string fields.
+        let sanitized: String
+        if let first = value.first, first == "=" || first == "+" || first == "-" || first == "@" || first == "\t" || first == "\r" {
+            sanitized = "'" + value
+        } else {
+            sanitized = value
         }
-        return value
+
+        if sanitized.contains(",") || sanitized.contains("\"") || sanitized.contains("\n") || sanitized.contains("\r") {
+            return "\"" + sanitized.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }
+        return sanitized
     }
 
     public struct JSONSummaryNode: Codable, Sendable {
