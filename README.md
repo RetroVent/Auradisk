@@ -1,3 +1,4 @@
+<img width="2816" height="1600" alt="cover" src="https://github.com/user-attachments/assets/86a78277-fd91-4273-b3f7-05edac1f82d4" />
 # AuraDisk
 
 A fast, native macOS disk space analyzer built in **Swift**, **SwiftUI**, **AppKit**, and low-level **Darwin / APFS** APIs—inspired by DaisyDisk, with built-in duplicate detection, semantic category coloring, APFS snapshot inspection, and zero third-party dependencies.
